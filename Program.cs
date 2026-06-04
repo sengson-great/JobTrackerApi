@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using JobTrackerApi.Data;
+using JobTrackerApi.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -8,6 +9,7 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite("Data Source=jobs.db"));
+builder.Services.AddScoped<IJobService, JobService>();
 var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? new[] { "https://localhost:7183", "http://localhost:5241" };
 builder.Services.AddCors(options =>
 {

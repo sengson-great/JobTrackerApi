@@ -1,7 +1,8 @@
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using JobTrackerApi.Data;
 using JobTrackerApi.Models;
+using JobTrackerApi.Services;
 
 namespace JobTrackerApi.Controllers;
 
@@ -9,67 +10,45 @@ namespace JobTrackerApi.Controllers;
 [Route("api/[controller]")]
 public class JobController : ControllerBase
 {
-    private readonly AppDbContext _db;
-    public JobController(AppDbContext db)
+    private readonly IJobService _jobService;
+
+    public JobController(IJobService jobService)
     {
-        _db = db;
+        _jobService = jobService;
     }
 
     [HttpGet]
     public async Task<ActionResult<List<JobApplication>>> GetAll()
     {
-        var jobs = await _db.JobApplications.Include(j => j.InterviewQuestions).OrderByDescending(j => j.DateApplied).ToListAsync();
+        var jobs = await _jobService.GetAllAsync();
         return Ok(jobs);
     }
 
     [HttpGet("status/{status}")]
     public async Task<ActionResult<List<JobApplication>>> GetByStatus(string status)
     {
-        var jobs = await _db.JobApplications.Include(j => j.InterviewQuestions).Where(j => j.Status == status).OrderByDescending(j => j.DateApplied).ToListAsync();
+        var jobs = await _jobService.GetByStatusAsync(status);
         return Ok(jobs);
     }
 
     [HttpGet("needs-followup")]
     public async Task<ActionResult<List<JobApplication>>> GetNeedsFollowup()
     {
-        var today = DateTime.UtcNow.Date;
-        var jobs = await _db.JobApplications
-            .Where(j => j.FollowUpDate.HasValue && j.FollowUpDate.Value.Date <= today)
-            .Where(j => j.Status != "Rejected" && j.Status != "Accepted")
-            .ToListAsync();
+        var jobs = await _jobService.GetNeedsFollowupAsync();
         return Ok(jobs);
     }
 
     [HttpGet("stats")]
-    public async Task<ActionResult> GetStats()
+    public async Task<ActionResult<JobStats>> GetStats()
     {
-        var all = await _db.JobApplications.ToListAsync();
-
-            var stats = new
-        {
-            Total = all.Count,
-            ByStatus = all.GroupBy(j => j.Status)
-                .Select(g => new { Status = g.Key, Count = g.Count() })
-                .ToList(),
-            InterviewRate = all.Count > 0 ? 
-                (double)all.Count(j => j.Status == "Interviewing" || j.Status == "Technical") / all.Count * 100 : 0,
-            OfferRate = all.Count > 0 ?
-                (double)all.Count(j => j.Status == "Offer") / all.Count * 100 : 0,
-            ResponseRate = all.Count > 0 ?
-                (double)all.Count(j => j.Status != "Applied") / all.Count * 100 : 0,
-            AverageSalary = all.Where(j => j.SalaryOffer.HasValue).Average(j => j.SalaryOffer)
-        };
-
+        var stats = await _jobService.GetStatsAsync();
         return Ok(stats);
     }
 
     [HttpGet("{id}")]
     public async Task<ActionResult<JobApplication>> GetById(int id)
     {
-        var job = await _db.JobApplications
-            .Include(j => j.InterviewQuestions)
-            .FirstOrDefaultAsync(j => j.Id == id);
-            
+        var job = await _jobService.GetByIdAsync(id);
         if (job == null)
             return NotFound();
 
@@ -79,13 +58,8 @@ public class JobController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<JobApplication>> Create(JobApplication newJob)
     {
-        newJob.Id = 0;
-        newJob.DateApplied = DateTime.UtcNow;
-
-        _db.JobApplications.Add(newJob);
-        await _db.SaveChangesAsync();
-
-        return CreatedAtAction(nameof(GetById), new { id = newJob.Id }, newJob);
+        var created = await _jobService.CreateAsync(newJob);
+        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
     [HttpPut("{id}")]
@@ -94,27 +68,9 @@ public class JobController : ControllerBase
         if (id != updatedJob.Id)
             return BadRequest();
 
-        var existing = await _db.JobApplications.FindAsync(id);
-
-        if (existing == null)
+        var updated = await _jobService.UpdateAsync(id, updatedJob);
+        if (!updated)
             return NotFound();
-
-        existing.Company = updatedJob.Company;
-        existing.Position = updatedJob.Position;
-        existing.JobUrl = updatedJob.JobUrl;
-        existing.Status = updatedJob.Status;
-        existing.FollowUpDate = updatedJob.FollowUpDate;
-        existing.ContactName = updatedJob.ContactName;
-        existing.ContactEmail = updatedJob.ContactEmail;
-        existing.ResumeVersion = updatedJob.ResumeVersion;
-        existing.Notes = updatedJob.Notes;
-        existing.SalaryMin = updatedJob.SalaryMin;
-        existing.SalaryMax = updatedJob.SalaryMax;
-        existing.SalaryOffer = updatedJob.SalaryOffer;
-        existing.IsRemote = updatedJob.IsRemote;
-        existing.Location = updatedJob.Location;
-
-        await _db.SaveChangesAsync();
 
         return NoContent();
     }
@@ -122,30 +78,19 @@ public class JobController : ControllerBase
     [HttpPost("{id}/questions")]
     public async Task<ActionResult<InterviewQuestion>> AddQuestion(int id, InterviewQuestion newQuestion)
     {
-        var job = await _db.JobApplications.FindAsync(id);
-        if (job == null)
+        var question = await _jobService.AddQuestionAsync(id, newQuestion);
+        if (question == null)
             return NotFound();
 
-        newQuestion.JobApplicationId = id;
-        _db.InterviewQuestions.Add(newQuestion);
-        await _db.SaveChangesAsync();
-
-        return Ok(newQuestion);
+        return Ok(question);
     }
 
     [HttpPut("questions/{questionId}")]
     public async Task<ActionResult> UpdateQuestion(int questionId, InterviewQuestion updatedQuestion)
     {
-        var existing = await _db.InterviewQuestions.FindAsync(questionId);
-        if (existing == null)
+        var updated = await _jobService.UpdateQuestionAsync(questionId, updatedQuestion);
+        if (!updated)
             return NotFound();
-
-        existing.Question = updatedQuestion.Question;
-        existing.MyAnswer = updatedQuestion.MyAnswer;
-        existing.Rating = updatedQuestion.Rating;
-        existing.Notes = updatedQuestion.Notes;
-
-        await _db.SaveChangesAsync();
 
         return NoContent();
     }
@@ -153,12 +98,9 @@ public class JobController : ControllerBase
     [HttpDelete("questions/{questionId}")]
     public async Task<ActionResult> DeleteQuestion(int questionId)
     {
-        var question = await _db.InterviewQuestions.FindAsync(questionId);
-        if (question == null)
+        var deleted = await _jobService.DeleteQuestionAsync(questionId);
+        if (!deleted)
             return NotFound();
-
-        _db.InterviewQuestions.Remove(question);
-        await _db.SaveChangesAsync();
 
         return NoContent();
     }
@@ -166,12 +108,9 @@ public class JobController : ControllerBase
     [HttpDelete("{id}")]
     public async Task<ActionResult> Delete(int id)
     {
-        var job = await _db.JobApplications.FindAsync(id);
-        if (job == null)
+        var deleted = await _jobService.DeleteAsync(id);
+        if (!deleted)
             return NotFound();
-
-        _db.JobApplications.Remove(job);
-        await _db.SaveChangesAsync();
 
         return NoContent();
     }

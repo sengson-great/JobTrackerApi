@@ -157,3 +157,4 @@
 /Users/chhuong/JobTrackerApi/obj/Debug/net10.0/JobTrackerApi.pdb
 /Users/chhuong/JobTrackerApi/obj/Debug/net10.0/JobTrackerApi.genruntimeconfig.cache
 /Users/chhuong/JobTrackerApi/obj/Debug/net10.0/ref/JobTrackerApi.dll
+/Users/chhuong/JobTrackerApi/obj/Debug/net10.0/JobTrackerApi.sourcelink.json
